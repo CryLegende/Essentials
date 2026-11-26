@@ -925,6 +925,11 @@ baltop-entry-limit: -1
 # Or see https://www.iban.com/country-codes for all Alpha-2 country codes.
 #currency-symbol-format-locale: en-US
 
+# Override the thousands and decimal separators of the locale above with any single character.
+# fr-FR groups thousands with a narrow no-break space the Minecraft font does not draw: use ' ' for 1 234,50.
+#currency-grouping-separator: ' '
+#currency-decimal-separator: ','
+
 # Allow players to receive multipliers for items sold with /sell or the sell sign.
 # You can set the default multiplier using the 'default' rank below.
 #

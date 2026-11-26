@@ -1885,6 +1885,16 @@ public class Settings implements net.ess3.api.ISettings {
             // Fallback to the JVM's default locale
             decimalFormatSymbols = DecimalFormatSymbols.getInstance(Locale.US);
         }
+        // Some locales group with a narrow no-break space (fr-FR: U+202F) that the Minecraft font does not draw:
+        // these options force any single character, a plain space included.
+        final String groupingSeparator = config.getString("currency-grouping-separator", null);
+        if (groupingSeparator != null && !groupingSeparator.isEmpty()) {
+            decimalFormatSymbols.setGroupingSeparator(groupingSeparator.charAt(0));
+        }
+        final String decimalSeparator = config.getString("currency-decimal-separator", null);
+        if (decimalSeparator != null && !decimalSeparator.isEmpty()) {
+            decimalFormatSymbols.setDecimalSeparator(decimalSeparator.charAt(0));
+        }
 
         final DecimalFormat currencyFormat = new DecimalFormat(currencyFormatString, decimalFormatSymbols);
         currencyFormat.setRoundingMode(RoundingMode.FLOOR);
