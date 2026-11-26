@@ -67,7 +67,10 @@ public final class NumberUtil {
 
     public static String formatAsPrettyCurrency(final BigDecimal value) {
         String str = PRETTY_FORMAT.format(value);
-        if (str.endsWith(".00")) {
+        // Whole amounts lose their zero cents whatever the decimal separator (1.234,00 -> 1.234 with de-DE)
+        final char decimalSeparator = PRETTY_FORMAT instanceof DecimalFormat
+            ? ((DecimalFormat) PRETTY_FORMAT).getDecimalFormatSymbols().getDecimalSeparator() : '.';
+        if (str.endsWith(decimalSeparator + "00")) {
             str = str.substring(0, str.length() - 3);
         }
         return str;
