@@ -212,7 +212,14 @@ public final class VersionUtil {
                 return true;
             }
         }
-        return false;
+        // SkyHand: a version as recent as the newest one listed, or newer, is not outdated (26.4 was never listed, only 26.4.1)
+        BukkitVersion newest = version;
+        for (final BukkitVersion supported : supportedVersions) {
+            if (supported.isHigherThan(newest)) {
+                newest = supported;
+            }
+        }
+        return version.major == newest.major && version.minor == newest.minor;
     }
 
     public static final class BukkitVersion implements Comparable<BukkitVersion> {
