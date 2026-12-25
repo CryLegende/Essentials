@@ -27,7 +27,7 @@ public class Commandtp extends EssentialsCommand {
             case 1:
                 final User player = getPlayer(server, user, args, 0, false, true);
 
-                if (isTeleportBlocked(user, player)) {
+                if (!player.isTeleportEnabled()) {
                     throw new TranslatableException("teleportDisabled", player.getDisplayName());
                 }
 
@@ -78,11 +78,11 @@ public class Commandtp extends EssentialsCommand {
                     throw new NotEnoughArgumentsException(user.playerTl("teleportInvalidLocation"));
                 }
                 final Location locposother = new Location(target2.getWorld(), x, y, z, target2.getLocation().getYaw(), target2.getLocation().getPitch());
-                if (isTeleportBlocked(user, target2)) {
+                if (!target2.isTeleportEnabled()) {
                     throw new TranslatableException("teleportDisabled", target2.getDisplayName());
                 }
                 user.sendTl("teleporting", locposother.getWorld().getName(), locposother.getBlockX(), locposother.getBlockY(), locposother.getBlockZ());
-                target2.getAsyncTeleport().now(locposother, false, TeleportCause.COMMAND, future);
+                target2.getAsyncTeleport().now(user, locposother, false, TeleportCause.COMMAND, future);
                 future.thenAccept(success -> {
                     if (success) {
                         target2.sendTl("teleporting", locposother.getWorld().getName(), locposother.getBlockX(), locposother.getBlockY(), locposother.getBlockZ());
@@ -96,17 +96,17 @@ public class Commandtp extends EssentialsCommand {
                 }
                 final User target = getPlayer(server, user, args, 0);
                 final User toPlayer = getPlayer(server, user, args, 1);
-                if (isTeleportBlocked(user, target)) {
+                if (!target.isTeleportEnabled()) {
                     throw new TranslatableException("teleportDisabled", target.getDisplayName());
                 }
-                if (isTeleportBlocked(user, toPlayer)) {
+                if (!toPlayer.isTeleportEnabled()) {
                     throw new TranslatableException("teleportDisabled", toPlayer.getDisplayName());
                 }
                 if (target.getWorld() != toPlayer.getWorld() && ess.getSettings().isWorldTeleportPermissions() && !user.isAuthorized("essentials.worlds." + toPlayer.getWorld().getName())) {
                     throw new TranslatableException("noPerm", "essentials.worlds." + toPlayer.getWorld().getName());
                 }
                 target.sendTl("teleportAtoB", user.getDisplayName(), toPlayer.getDisplayName());
-                target.getAsyncTeleport().now(toPlayer.getBase(), false, TeleportCause.COMMAND, future);
+                target.getAsyncTeleport().now(user, toPlayer.getBase(), false, TeleportCause.COMMAND, future);
                 break;
         }
     }
