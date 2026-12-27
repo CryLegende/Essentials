@@ -22,6 +22,7 @@ import com.earth2me.essentials.adventure.AdventureUtil;
 import com.earth2me.essentials.adventure.ComponentHolder;
 import com.earth2me.essentials.adventure.PaperAdventureFacet;
 import com.earth2me.essentials.adventure.SpigotAdventureFacet;
+import com.earth2me.essentials.commands.Commandcondense;
 import com.earth2me.essentials.commands.EssentialsCommand;
 import com.earth2me.essentials.commands.IEssentialsCommand;
 import com.earth2me.essentials.commands.NoChargeException;
@@ -504,6 +505,8 @@ public class Essentials extends JavaPlugin implements net.ess3.api.IEssentials {
         pm.registerEvents(pluginListener, this);
         confList.add(pluginListener);
 
+        pm.registerEvents(new CondenseRecipesListener(this), this);
+
         final EssentialsPlayerListener playerListener = new EssentialsPlayerListener(this);
         playerListener.registerEvents();
 
@@ -609,6 +612,7 @@ public class Essentials extends JavaPlugin implements net.ess3.api.IEssentials {
         }
 
         i18n.updateLocale(settings.getLocale());
+        Commandcondense.forgetRecipes();
         for (final String commandName : this.getDescription().getCommands().keySet()) {
             final Command command = this.getCommand(commandName);
             if (command != null) {

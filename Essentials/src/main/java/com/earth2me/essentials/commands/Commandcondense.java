@@ -17,14 +17,14 @@ import org.bukkit.inventory.ShapelessRecipe;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 public class Commandcondense extends EssentialsCommand {
-    private final Map<ItemStack, SimpleRecipe> condenseList = new HashMap<>();
+    // Recipes made of a single item, read in one pass and kept until recipes may have changed
+    private static volatile RecipeIndex index;
 
     public Commandcondense() {
         super("condense");
@@ -69,17 +69,8 @@ public class Commandcondense extends EssentialsCommand {
             final ItemStack input = condenseType.getInput();
             final ItemStack result = condenseType.getResult();
 
-            if (validateReverse) {
-                boolean pass = false;
-                for (final Recipe revRecipe : ess.getServer().getRecipesFor(input)) {
-                    if (getStackOnRecipeMatch(revRecipe, result) != null) {
-                        pass = true;
-                        break;
-                    }
-                }
-                if (!pass) {
-                    return false;
-                }
+            if (validateReverse && !hasReverse(input, result)) {
+                return false;
             }
 
             int amount = 0;
@@ -114,72 +105,96 @@ public class Commandcondense extends EssentialsCommand {
     }
 
     private SimpleRecipe getCondenseType(final ItemStack stack) {
-        if (condenseList.containsKey(stack)) {
-            return condenseList.get(stack);
-        }
-
-        final Iterator<Recipe> intr = ess.getServer().recipeIterator();
-        final List<SimpleRecipe> bestRecipes = new ArrayList<>();
-        while (intr.hasNext()) {
-            final Recipe recipe = intr.next();
-            final Collection<ItemStack> recipeItems = getStackOnRecipeMatch(recipe, stack);
-
-            if (recipeItems != null && (recipeItems.size() == 4 || recipeItems.size() == 9) && (recipeItems.size() > recipe.getResult().getAmount())) {
-                final ItemStack input = stack.clone();
-                input.setAmount(recipeItems.size());
-                final SimpleRecipe newRecipe = new SimpleRecipe(recipe.getResult(), input);
-                bestRecipes.add(newRecipe);
+        UniformRecipe best = null;
+        for (final UniformRecipe recipe : index().byInput.getOrDefault(stack.getType(), Collections.emptyList())) {
+            final int size = recipe.inputs.size();
+            // The largest recipe wins, the first one found among equals
+            if ((size == 4 || size == 9) && size > recipe.result.getAmount() && (best == null || size > best.inputs.size()) && recipe.isMadeOf(stack)) {
+                best = recipe;
             }
         }
-        if (!bestRecipes.isEmpty()) {
-            if (bestRecipes.size() > 1) {
-                bestRecipes.sort(SimpleRecipeComparator.INSTANCE);
-            }
-            final SimpleRecipe recipe = bestRecipes.get(0);
-            condenseList.put(stack, recipe);
-            return recipe;
-        }
-        condenseList.put(stack, null);
-        return null;
-    }
-
-    private Collection<ItemStack> getStackOnRecipeMatch(final Recipe recipe, final ItemStack stack) {
-        final Collection<ItemStack> inputList;
-
-        if (recipe instanceof ShapedRecipe) {
-            final ShapedRecipe sRecipe = (ShapedRecipe) recipe;
-            if (sRecipe.getShape().length != sRecipe.getShape()[0].length()) {
-                // Only accept square recipes
-                return null;
-            }
-            inputList = sRecipe.getIngredientMap().values();
-        } else if (recipe instanceof ShapelessRecipe) {
-            final ShapelessRecipe slRecipe = (ShapelessRecipe) recipe;
-            inputList = slRecipe.getIngredientList();
-        } else {
+        if (best == null) {
             return null;
         }
+        final ItemStack input = stack.clone();
+        input.setAmount(best.inputs.size());
+        return new SimpleRecipe(best.result, input);
+    }
 
-        boolean match = true;
-        final Iterator<ItemStack> iter = inputList.iterator();
-        while (iter.hasNext()) {
-            final ItemStack inputSlot = iter.next();
-            if (inputSlot == null) {
-                iter.remove();
+    /** Whether a recipe turns the condensed item back into its ingredient. */
+    private boolean hasReverse(final ItemStack input, final ItemStack result) {
+        for (final UniformRecipe recipe : index().byResult.getOrDefault(input.getType(), Collections.emptyList())) {
+            // Same filter as Server#getRecipesFor
+            if ((input.getDurability() == -1 || input.getDurability() == recipe.result.getDurability()) && recipe.isMadeOf(result)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private RecipeIndex index() {
+        RecipeIndex current = index;
+        if (current == null) {
+            current = readRecipes(ess.getServer());
+        }
+        return current;
+    }
+
+    /** Forgets the recipes read so far: they are read again when needed. */
+    public static void forgetRecipes() {
+        index = null;
+    }
+
+    /** Reads the server's recipes ahead of the first use of the command. */
+    public static void loadRecipes(final Server server) {
+        if (index == null) {
+            readRecipes(server);
+        }
+    }
+
+    private static synchronized RecipeIndex readRecipes(final Server server) {
+        if (index != null) {
+            return index;
+        }
+        final RecipeIndex read = new RecipeIndex();
+        final Iterator<Recipe> recipes = server.recipeIterator();
+        while (recipes.hasNext()) {
+            final Recipe recipe = recipes.next();
+            final Collection<ItemStack> inputList;
+
+            if (recipe instanceof ShapedRecipe) {
+                final ShapedRecipe sRecipe = (ShapedRecipe) recipe;
+                if (sRecipe.getShape().length != sRecipe.getShape()[0].length()) {
+                    // Only accept square recipes
+                    continue;
+                }
+                inputList = sRecipe.getIngredientMap().values();
+            } else if (recipe instanceof ShapelessRecipe) {
+                inputList = ((ShapelessRecipe) recipe).getIngredientList();
+            } else {
                 continue;
             }
-            if (VersionUtil.PRE_FLATTENING && inputSlot.getDurability() == Short.MAX_VALUE) {
-                inputSlot.setDurability((short) 0);
-            }
-            if (!inputSlot.isSimilar(stack)) {
-                match = false;
-            }
-        }
 
-        if (match) {
-            return inputList;
+            final List<ItemStack> inputs = new ArrayList<>(inputList.size());
+            for (final ItemStack inputSlot : inputList) {
+                if (inputSlot == null) {
+                    continue;
+                }
+                if (VersionUtil.PRE_FLATTENING && inputSlot.getDurability() == Short.MAX_VALUE) {
+                    inputSlot.setDurability((short) 0);
+                }
+                inputs.add(inputSlot);
+            }
+            // A recipe mixing item types never matches a single item
+            if (inputs.isEmpty() || inputs.stream().anyMatch(item -> item.getType() != inputs.get(0).getType())) {
+                continue;
+            }
+            final UniformRecipe uniform = new UniformRecipe(inputs, recipe.getResult());
+            read.byInput.computeIfAbsent(inputs.get(0).getType(), type -> new ArrayList<>()).add(uniform);
+            read.byResult.computeIfAbsent(uniform.result.getType(), type -> new ArrayList<>()).add(uniform);
         }
-        return null;
+        index = read;
+        return read;
     }
 
     @Override
@@ -188,6 +203,31 @@ public class Commandcondense extends EssentialsCommand {
             return getMatchingItems(args[0]);
         } else {
             return Collections.emptyList();
+        }
+    }
+
+    private static final class RecipeIndex {
+        private final Map<Material, List<UniformRecipe>> byInput = new HashMap<>();
+        private final Map<Material, List<UniformRecipe>> byResult = new HashMap<>();
+    }
+
+    /** A square or shapeless recipe whose ingredients all share one item type. */
+    private static final class UniformRecipe {
+        private final List<ItemStack> inputs;
+        private final ItemStack result;
+
+        private UniformRecipe(final List<ItemStack> inputs, final ItemStack result) {
+            this.inputs = inputs;
+            this.result = result;
+        }
+
+        private boolean isMadeOf(final ItemStack stack) {
+            for (final ItemStack input : inputs) {
+                if (!input.isSimilar(stack)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -207,16 +247,6 @@ public class Commandcondense extends EssentialsCommand {
 
         public ItemStack getInput() {
             return input.clone();
-        }
-    }
-
-    private static class SimpleRecipeComparator implements Comparator<SimpleRecipe> {
-
-        private static final SimpleRecipeComparator INSTANCE = new SimpleRecipeComparator();
-
-        @Override
-        public int compare(final SimpleRecipe o1, final SimpleRecipe o2) {
-            return Integer.compare(o2.getInput().getAmount(), o1.getInput().getAmount());
         }
     }
 }
