@@ -67,7 +67,43 @@ public class FlatItemDb extends AbstractItemDb {
 
         this.loadJSON(String.join("\n", json));
 
+        final int added = this.addMissingItems();
+        if (added > 0) {
+            ess.getLogger().info(String.format("Added %s items of this Minecraft version that items.json does not name.", added));
+        }
+
         ready = true;
+    }
+
+    /**
+     * items.json is a fixed list: an item younger than it would be unknown to /give, /item and kits, and a reward given by a
+     * command would silently give nothing. Every item the running game has is added under its own id.
+     */
+    private int addMissingItems() {
+        int added = 0;
+        for (final Material material : Material.values()) {
+            if (material.isLegacy() || !material.isItem() || material == Material.AIR) {
+                continue;
+            }
+
+            final String id = material.getKey().getKey();
+            final ItemData known = getByName(id);
+            if (known != null && known.getMaterial() != null) {
+                continue;
+            }
+
+            itemAliases.remove(id);
+            items.put(id, new ItemData(material));
+            allAliases.add(id);
+            for (final String alias : new String[] {"minecraft:" + id, id.replace("_", "")}) {
+                if (getByName(alias) == null) {
+                    itemAliases.put(alias, id);
+                    allAliases.add(alias);
+                }
+            }
+            added++;
+        }
+        return added;
     }
 
     private void reset() {
