@@ -94,6 +94,8 @@ import java.util.regex.Pattern;
 import static com.earth2me.essentials.I18n.tlLiteral;
 
 public class EssentialsPlayerListener implements Listener {
+    // Longest time between the departure of the players and the start of the next server process
+    private static final long RESTART_MILLIS = 120_000L;
     private final transient IEssentials ess;
     private final ConcurrentHashMap<UUID, Integer> pendingMotdTasks = new ConcurrentHashMap<>();
 
@@ -477,7 +479,7 @@ public class EssentialsPlayerListener implements Listener {
 
         ess.runTaskAsynchronously(() -> ess.getServer().getPluginManager().callEvent(new AsyncUserDataLoadEvent(user, effectiveMessage, firstJoin)));
 
-        if (ess.getSettings().getMotdDelay() >= 0) {
+        if (ess.getSettings().getMotdDelay() >= 0 && (ess.getSettings().isMotdAfterRestart() || !isBackFromRestart(user))) {
             final int motdDelay = ess.getSettings().getMotdDelay() / 50;
             final Runnable motdTask = () -> motdFlow(user);
             if (motdDelay > 0) {
@@ -549,6 +551,12 @@ public class EssentialsPlayerListener implements Listener {
         user.getConfirmingPayments().clear();
 
         user.stopTransaction();
+    }
+
+    // Online until the server stopped, and now back: they left just before this server process started.
+    private boolean isBackFromRestart(final User user) {
+        final long away = ManagementFactory.getRuntimeMXBean().getStartTime() - user.getLastLogout();
+        return away >= 0 && away < RESTART_MILLIS;
     }
 
     private void motdFlow(final User user) {

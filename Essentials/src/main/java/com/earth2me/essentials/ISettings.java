@@ -395,6 +395,8 @@ public interface ISettings extends IConf {
 
     int getMotdDelay();
 
+    boolean isMotdAfterRestart();
+
     boolean isDirectHatAllowed();
 
     List<String> getDefaultEnabledConfirmCommands();

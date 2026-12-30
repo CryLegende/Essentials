@@ -741,6 +741,10 @@ allow-selling-named-items: false
 # Set to -1 to disable the join MOTD entirely.
 delay-motd: 0
 
+# Whether players who were online when the server restarted should read the motd again when they come back.
+# They left at most two minutes before the server started.
+motd-after-restart: true
+
 # A list of commands that should have their complementary confirm commands enabled by default.
 # This is empty by default. For the latest list of valid commands, refer to the latest source 'config.yml'.
 default-enabled-confirm-commands:

@@ -1994,6 +1994,11 @@ public class Settings implements net.ess3.api.ISettings {
     }
 
     @Override
+    public boolean isMotdAfterRestart() {
+        return config.getBoolean("motd-after-restart", true);
+    }
+
+    @Override
     public boolean isDirectHatAllowed() {
         return config.getBoolean("allow-direct-hat", true);
     }
