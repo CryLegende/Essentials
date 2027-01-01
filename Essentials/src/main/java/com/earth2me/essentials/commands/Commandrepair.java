@@ -3,6 +3,7 @@ package com.earth2me.essentials.commands;
 import com.earth2me.essentials.ChargeException;
 import com.earth2me.essentials.Trade;
 import com.earth2me.essentials.User;
+import com.earth2me.essentials.adventure.AdventureUtil;
 import com.earth2me.essentials.craftbukkit.Inventories;
 import com.earth2me.essentials.utils.MaterialUtil;
 import com.earth2me.essentials.utils.StringUtil;
@@ -26,9 +27,13 @@ public class Commandrepair extends EssentialsCommand {
 
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
-        if (args.length == 0 || args[0].equalsIgnoreCase("hand") || !user.isAuthorized("essentials.repair.all")) {
+        if (args.length == 0 || args[0].equalsIgnoreCase("hand")) {
             repairHand(user);
-        } else if (args[0].equalsIgnoreCase("all")) {
+        } else if (args[0].equalsIgnoreCase("all") || args[0].equals("*")) {
+            // Repairing only the held item instead would use up the cooldown of a player who asked for everything.
+            if (!user.isAuthorized("essentials.repair.all")) {
+                throw new TranslatableException("repairAllPermission");
+            }
             final Trade charge = new Trade("repair-all", ess);
             charge.isAffordableFor(user);
             repairAll(user);
@@ -40,15 +45,17 @@ public class Commandrepair extends EssentialsCommand {
 
     public void repairHand(final User user) throws Exception {
         final ItemStack item = user.getItemInHand();
-        if (item == null || item.getType().isBlock() || MaterialUtil.getDamage(item) == 0) {
+        if (item == null || item.getType().isBlock() || item.getType().getMaxDurability() < 1) {
             throw new TranslatableException("repairInvalidType");
+        }
+        if (MaterialUtil.getDamage(item) == 0) {
+            throw new TranslatableException("repairAlreadyFixed");
         }
 
         if (!item.getEnchantments().isEmpty() && !ess.getSettings().getRepairEnchanted() && !user.isAuthorized("essentials.repair.enchanted")) {
             throw new TranslatableException("repairEnchanted");
         }
 
-        final String itemName = item.getType().toString().toLowerCase(Locale.ENGLISH);
         final Trade charge = getCharge(item.getType());
 
         charge.isAffordableFor(user);
@@ -57,7 +64,7 @@ public class Commandrepair extends EssentialsCommand {
 
         charge.charge(user);
         user.getBase().updateInventory();
-        user.sendTl("repair", itemName.replace('_', ' '));
+        user.sendTl("repair", AdventureUtil.parsed(displayName(item)));
     }
 
     public void repairAll(final User user) throws Exception {
@@ -72,8 +79,18 @@ public class Commandrepair extends EssentialsCommand {
         if (repaired.isEmpty()) {
             throw new TranslatableException("repairNone");
         } else {
-            user.sendTl("repair", StringUtil.joinList(repaired));
+            user.sendTl("repair", AdventureUtil.parsed(StringUtil.joinList(repaired)));
         }
+    }
+
+    /**
+     * The name the player sees on the item, in their own language when it is the name of the game.
+     */
+    private String displayName(final ItemStack item) {
+        if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) {
+            return ess.getAdventureFacet().legacyToMini(item.getItemMeta().getDisplayName());
+        }
+        return "<lang:" + item.translationKey() + ">";
     }
 
     private void repairItem(final ItemStack item) throws Exception {
@@ -95,7 +112,6 @@ public class Commandrepair extends EssentialsCommand {
                 continue;
             }
 
-            final String itemName = item.getType().toString().toLowerCase(Locale.ENGLISH);
             final Trade charge = getCharge(item.getType());
 
             try {
@@ -118,7 +134,7 @@ public class Commandrepair extends EssentialsCommand {
             } catch (final ChargeException ex) {
                 user.sendMessage(ex.getMessage());
             }
-            repaired.add(itemName.replace('_', ' '));
+            repaired.add(displayName(item));
         }
     }
 

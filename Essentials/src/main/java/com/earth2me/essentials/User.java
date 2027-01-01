@@ -52,6 +52,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 
 import static com.earth2me.essentials.I18n.tlLiteral;
@@ -63,6 +64,7 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
     // User modules
     private final IMessageRecipient messageRecipient;
     private transient final AsyncTeleport teleport;
+    private transient final Object baseLock = new Object();
 
     // User command confirmation strings
     private final Map<User, BigDecimal> confirmingPayments = new WeakHashMap<>();
@@ -117,7 +119,17 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
     }
 
     public void update(final Player base) {
-        setBase(base);
+        if (this.base == base) {
+            return;
+        }
+        synchronized (baseLock) {
+            final Player current = this.base;
+            // A plugin that kept the Player object of an earlier connection must not bring it back.
+            if (!(current instanceof OfflinePlayerStub) && ess.getServer().getPlayer(getConfigUUID()) == current) {
+                return;
+            }
+            setBase(base);
+        }
     }
 
     public IEssentials getEssentials() {
@@ -283,7 +295,7 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
         if (value.signum() == 0) {
             return;
         }
-        setMoney(getMoney().add(value), cause);
+        changeMoney(balance -> balance.add(value), cause);
         sendTl("addedToAccount", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)));
         if (initiator != null) {
             initiator.sendTl("addedToOthersAccount", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)), getDisplayName(), AdventureUtil.parsed(NumberUtil.displayCurrency(getMoney(), ess)));
@@ -308,9 +320,21 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
                 return;
             }
             value = preTransactionEvent.getAmount();
+            if (value.signum() <= 0) {
+                throw new Exception(tlLocale(playerLocale, "payMustBePositive"));
+            }
 
-            setMoney(getMoney().subtract(value), cause);
-            reciever.setMoney(reciever.getMoney().add(value), cause);
+            // The money leaves the first account before it reaches the second one, and comes back if it cannot.
+            final BigDecimal amount = value;
+            if (!withdraw(amount, cause)) {
+                throw new ChargeException("notEnoughMoney", AdventureUtil.parsed(NumberUtil.displayCurrency(amount, ess)));
+            }
+            try {
+                reciever.changeMoney(balance -> balance.add(amount), cause);
+            } catch (final MaxMoneyException ex) {
+                changeMoney(balance -> balance.add(amount), cause);
+                throw ex;
+            }
             sendTl("moneySentTo", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)), reciever.getDisplayName());
             reciever.sendTl("moneyRecievedFrom", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)), getDisplayName());
             final TransactionEvent transactionEvent = new TransactionEvent(this.getSource(), reciever, value);
@@ -335,13 +359,62 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
             return;
         }
         try {
-            setMoney(getMoney().subtract(value), cause);
+            changeMoney(balance -> balance.subtract(value), cause);
         } catch (final MaxMoneyException ex) {
             ess.getLogger().log(Level.WARNING, "Invalid call to takeMoney, total balance can't be more than the max-money limit.", ex);
         }
+        sendTaken(value, initiator);
+    }
+
+    @Override
+    public boolean takeMoneyIfAffordable(final BigDecimal value) {
+        if (value.signum() <= 0) {
+            takeMoney(value);
+            return true;
+        }
+        if (!withdraw(value, UserBalanceUpdateEvent.Cause.UNKNOWN)) {
+            return false;
+        }
+        sendTaken(value, null);
+        return true;
+    }
+
+    /**
+     * Takes money unless the balance would go under the given one.
+     *
+     * @return whether the money was taken
+     */
+    public boolean takeMoneyAbove(final BigDecimal value, final BigDecimal lowest, final CommandSource initiator, final UserBalanceUpdateEvent.Cause cause) {
+        if (!withdraw(value, lowest, cause)) {
+            return false;
+        }
+        sendTaken(value, initiator);
+        return true;
+    }
+
+    private void sendTaken(final BigDecimal value, final CommandSource initiator) {
         sendTl("takenFromAccount", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)));
         if (initiator != null) {
             initiator.sendTl("takenFromOthersAccount", AdventureUtil.parsed(NumberUtil.displayCurrency(value, ess)), getDisplayName(), AdventureUtil.parsed(NumberUtil.displayCurrency(getMoney(), ess)));
+        }
+    }
+
+    /**
+     * Takes money only if the player can afford it, checked and taken in the same step.
+     */
+    private boolean withdraw(final BigDecimal value, final UserBalanceUpdateEvent.Cause cause) {
+        final BigDecimal minMoney = ess.getSettings().getMinMoney();
+        return withdraw(value, minMoney.signum() != 0 && isAuthorized("essentials.eco.loan") ? minMoney : BigDecimal.ZERO, cause);
+    }
+
+    private boolean withdraw(final BigDecimal value, final BigDecimal lowest, final UserBalanceUpdateEvent.Cause cause) {
+        try {
+            return changeMoney(balance -> {
+                final BigDecimal remaining = balance.subtract(value);
+                return remaining.compareTo(lowest) < 0 ? null : remaining;
+            }, cause) != null;
+        } catch (final MaxMoneyException ex) {
+            return false;
         }
     }
 
@@ -366,10 +439,31 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
     }
 
     private void _dispose() {
-        if (!base.isOnline()) {
-            this.base = new OfflinePlayerStub(getConfigUUID(), ess.getServer());
+        try {
+            cleanup();
+        } finally {
+            if (ess.isEnabled()) {
+                // The player is still on the server while the quit event runs, and only the server thread can tell for sure
+                // whether they are back.
+                ess.scheduleSyncDelayedTask(this::releaseBase, 20);
+            } else {
+                releaseBase();
+            }
         }
-        cleanup();
+    }
+
+    // Lets go of the player who left, unless they are already back.
+    private void releaseBase() {
+        synchronized (baseLock) {
+            final Player current = this.base;
+            if (current instanceof OfflinePlayerStub || ess.getServer().getPlayer(getConfigUUID()) != null) {
+                return;
+            }
+            final OfflinePlayerStub stub = new OfflinePlayerStub(getConfigUUID(), ess.getServer());
+            stub.setName(getLastAccountName());
+            this.base = stub;
+        }
+        ess.getUsers().removeCache(getConfigUUID());
     }
 
     @Override
@@ -643,24 +737,63 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
     }
 
     public void setMoney(final BigDecimal value, final UserBalanceUpdateEvent.Cause cause) throws MaxMoneyException {
+        changeMoney(balance -> value, cause);
+    }
+
+    /**
+     * Changes the balance in a single step, whatever the other threads do with it. Every change must go through here:
+     * reading the balance and then setting it loses what another thread added in between.
+     * <p>
+     * The event is called once the change is made and outside of any lock, with the exact balances before and after it.
+     * If a listener asks for another balance, the difference is applied on top.
+     *
+     * @param operation the new balance from the current one, or null to refuse the change. It must only compute.
+     * @return the new balance, or null if the operation refused the change
+     */
+    public BigDecimal changeMoney(final UnaryOperator<BigDecimal> operation, final UserBalanceUpdateEvent.Cause cause) throws MaxMoneyException {
         if (ess.getSettings().isEcoDisabled()) {
             if (ess.getSettings().isDebug()) {
                 ess.getLogger().info("Internal economy functions disabled, aborting balance change.");
             }
-            return;
+            return BigDecimal.ZERO;
         }
-        final BigDecimal oldBalance = _getMoney();
-
-        final UserBalanceUpdateEvent updateEvent = new UserBalanceUpdateEvent(this.getBase(), oldBalance, value, cause);
-        ess.getServer().getPluginManager().callEvent(updateEvent);
-        final BigDecimal newBalance = updateEvent.getNewBalance();
 
         final EconomyLayer layer = EconomyLayers.getSelectedLayer();
         if (layer != null && (layer.hasAccount(getBase()) || layer.createPlayerAccount(getBase()))) {
-            layer.set(getBase(), newBalance);
+            return changeLayerMoney(layer, operation, cause);
         }
+
+        final BigDecimal[] change = changeMoney(operation, true);
+        if (change == null) {
+            return null;
+        }
+        BigDecimal newBalance = change[1];
+
+        final UserBalanceUpdateEvent updateEvent = new UserBalanceUpdateEvent(this.getBase(), change[0], newBalance, cause);
+        ess.getServer().getPluginManager().callEvent(updateEvent);
+        final BigDecimal difference = updateEvent.getNewBalance().subtract(newBalance);
+        if (difference.signum() != 0) {
+            // The change is already made: too much money stops at the limit, it does not report a failure.
+            newBalance = changeMoney(balance -> balance.add(difference), false)[1];
+        }
+        Trade.log("Update", "Set", "API", getName(), new Trade(newBalance, ess), null, null, null, newBalance, ess);
+        return newBalance;
+    }
+
+    // The money belongs to another plugin, which only knows how to set a balance.
+    private BigDecimal changeLayerMoney(final EconomyLayer layer, final UnaryOperator<BigDecimal> operation, final UserBalanceUpdateEvent.Cause cause) throws MaxMoneyException {
+        final BigDecimal oldBalance = layer.getBalance(getBase());
+        final BigDecimal value = operation.apply(oldBalance);
+        if (value == null) {
+            return null;
+        }
+        final UserBalanceUpdateEvent updateEvent = new UserBalanceUpdateEvent(this.getBase(), oldBalance, value, cause);
+        ess.getServer().getPluginManager().callEvent(updateEvent);
+        final BigDecimal newBalance = updateEvent.getNewBalance();
+        layer.set(getBase(), newBalance);
         super.setMoney(newBalance, true);
         Trade.log("Update", "Set", "API", getName(), new Trade(newBalance, ess), null, null, null, newBalance, ess);
+        return newBalance;
     }
 
     public void updateMoneyCache(final BigDecimal value) {
@@ -1150,6 +1283,16 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
         }
 
         sendComponent(ess.getAdventureFacet().deserializeMiniMessage(translation));
+    }
+
+    /**
+     * Shows a message above the hotbar. An empty translation shows nothing.
+     */
+    public void sendActionBarTl(String tlKey, Object... args) {
+        final String translation = playerTl(tlKey, args);
+        if (!translation.trim().isEmpty() && !(base instanceof OfflinePlayerStub)) {
+            ess.getAdventureFacet().sendActionBar(base, ess.getAdventureFacet().deserializeMiniMessage(translation));
+        }
     }
 
     @Override

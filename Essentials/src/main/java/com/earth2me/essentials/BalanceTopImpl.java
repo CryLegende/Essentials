@@ -12,13 +12,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
 
 public class BalanceTopImpl implements BalanceTop {
     private final IEssentials ess;
-    private LinkedHashMap<UUID, BalanceTop.Entry> topCache = new LinkedHashMap<>();
-    private BigDecimal balanceTopTotal = BigDecimal.ZERO;
-    private long cacheAge = 0;
-    private CompletableFuture<Void> cacheLock;
+    private volatile LinkedHashMap<UUID, BalanceTop.Entry> topCache = new LinkedHashMap<>();
+    private volatile BigDecimal balanceTopTotal = BigDecimal.ZERO;
+    private volatile long cacheAge = 0;
+    private final AtomicReference<CompletableFuture<Void>> running = new AtomicReference<>();
 
     public BalanceTopImpl(IEssentials ess) {
         this.ess = ess;
@@ -62,18 +64,30 @@ public class BalanceTopImpl implements BalanceTop {
         topCache = sortedMap;
         balanceTopTotal = newTotal;
         cacheAge = System.currentTimeMillis();
-        cacheLock.complete(null);
-        cacheLock = null;
     }
 
     @Override
     public CompletableFuture<Void> calculateBalanceTopMapAsync() {
-        if (cacheLock != null) {
-            return cacheLock;
+        final CompletableFuture<Void> mine = new CompletableFuture<>();
+        while (!running.compareAndSet(null, mine)) {
+            final CompletableFuture<Void> current = running.get();
+            if (current != null) {
+                return current;
+            }
         }
-        cacheLock = new CompletableFuture<>();
-        ess.runTaskAsynchronously(this::calculateBalanceTopMap);
-        return cacheLock;
+        ess.runTaskAsynchronously(() -> {
+            try {
+                calculateBalanceTopMap();
+                running.set(null);
+                mine.complete(null);
+            } catch (final Throwable ex) {
+                // One unreadable player must not block every later ranking.
+                running.set(null);
+                mine.completeExceptionally(ex);
+                ess.getLogger().log(Level.SEVERE, "Unable to compute the balance ranking", ex);
+            }
+        });
+        return mine;
     }
 
     @Override
@@ -92,6 +106,6 @@ public class BalanceTopImpl implements BalanceTop {
     }
 
     public boolean isCacheLocked() {
-        return cacheLock != null;
+        return running.get() != null;
     }
 }

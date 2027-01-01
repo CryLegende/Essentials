@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
 
@@ -36,7 +37,10 @@ public abstract class UserData extends PlayerExtension implements IConf {
     protected final transient Essentials ess;
     private final EssentialsUserConfiguration config;
     private UserConfigHolder holder;
-    private BigDecimal money;
+    // Every balance change reads, computes and writes under this lock. Nothing else may be called while holding it:
+    // no event, no permission check, no message.
+    private final transient Object moneyLock = new Object();
+    private volatile BigDecimal money;
 
     protected UserData(final Player base, final IEssentials ess) {
         super(base);
@@ -88,7 +92,9 @@ public abstract class UserData extends PlayerExtension implements IConf {
             ess.getLogger().log(Level.SEVERE, "Error while reading user config: " + config.getFile().getName(), e);
             throw new RuntimeException(e);
         }
-        money = _getMoney();
+        synchronized (moneyLock) {
+            money = _getMoney();
+        }
     }
 
     private BigDecimal _getMoney() {
@@ -120,21 +126,45 @@ public abstract class UserData extends PlayerExtension implements IConf {
     }
 
     public void setMoney(final BigDecimal value, final boolean throwError) throws MaxMoneyException {
+        changeMoney(current -> value, throwError);
+    }
+
+    /**
+     * Reads the balance, computes the new one and stores it in a single step: two threads that change the balance of the
+     * same player at the same time both count.
+     *
+     * @param operation  the new balance from the current one, or null to leave the balance alone
+     * @param throwError whether going over the maximum is an error, or is brought back to the maximum
+     * @return the balance before and after, or null if the operation left the balance alone
+     */
+    protected final BigDecimal[] changeMoney(final UnaryOperator<BigDecimal> operation, final boolean throwError) throws MaxMoneyException {
         final BigDecimal maxMoney = ess.getSettings().getMaxMoney();
         final BigDecimal minMoney = ess.getSettings().getMinMoney();
-        if (value.compareTo(maxMoney) > 0) {
-            if (throwError) {
-                throw new MaxMoneyException();
+        synchronized (moneyLock) {
+            final BigDecimal before = money;
+            BigDecimal after = operation.apply(before);
+            if (after == null) {
+                return null;
             }
-            money = maxMoney;
-        } else {
-            money = value;
+            if (after.compareTo(maxMoney) > 0) {
+                if (throwError) {
+                    throw new MaxMoneyException();
+                }
+                after = maxMoney;
+            }
+            if (after.compareTo(minMoney) < 0) {
+                after = minMoney;
+            }
+            money = after;
+            holder.money(after);
+            // Saved under the lock, so the file never ends up with the older of two balances.
+            if (config.isTransaction()) {
+                stopTransaction();
+            } else {
+                config.saveValue("money", after);
+            }
+            return new BigDecimal[] {before, after};
         }
-        if (money.compareTo(minMoney) < 0) {
-            money = minMoney;
-        }
-        holder.money(money);
-        stopTransaction();
     }
 
     private String getHomeName(String search) {

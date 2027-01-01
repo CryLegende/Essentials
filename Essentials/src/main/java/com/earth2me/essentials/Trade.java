@@ -300,11 +300,10 @@ public class Trade {
             if (ess.getSettings().isDebug()) {
                 ess.getLogger().log(Level.INFO, "charging user " + user.getName() + " money " + getMoney().toPlainString());
             }
-            if (!user.canAfford(getMoney()) && getMoney().signum() > 0) {
+            if (!user.takeMoneyIfAffordable(getMoney())) {
                 future.completeExceptionally(new ChargeException("notEnoughMoney", AdventureUtil.parsed(NumberUtil.displayCurrency(getMoney(), ess))));
                 return;
             }
-            user.takeMoney(getMoney());
         }
         if (getItemStack() != null) {
             if (ess.getSettings().isDebug()) {
@@ -319,11 +318,10 @@ public class Trade {
         }
         if (command != null) {
             final BigDecimal cost = getCommandCost(user);
-            if (!user.canAfford(cost) && cost.signum() > 0) {
+            if (!user.takeMoneyIfAffordable(cost)) {
                 future.completeExceptionally(new ChargeException("notEnoughMoney", AdventureUtil.parsed(NumberUtil.displayCurrency(cost, ess))));
                 return;
             }
-            user.takeMoney(cost);
         }
         if (getExperience() != null) {
             if (ess.getSettings().isDebug()) {

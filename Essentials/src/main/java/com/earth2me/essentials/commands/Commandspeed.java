@@ -7,6 +7,8 @@ import com.earth2me.essentials.utils.FloatUtil;
 import org.bukkit.Server;
 import org.bukkit.entity.Player;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -54,11 +56,11 @@ public class Commandspeed extends EssentialsCommand {
 
         if (isFly) {
             user.getBase().setFlySpeed(getRealMoveSpeed(speed, true, isBypass));
-            user.sendTl("moveSpeed", AdventureUtil.parsed(user.playerTl("flying")), speed, user.getDisplayName());
+            user.sendTl("moveSpeed", AdventureUtil.parsed(user.playerTl("flying")), displaySpeed(speed), user.getDisplayName());
             return;
         }
         user.getBase().setWalkSpeed(getRealMoveSpeed(speed, false, isBypass));
-        user.sendTl("moveSpeed", AdventureUtil.parsed(user.playerTl("walking")), speed, user.getDisplayName());
+        user.sendTl("moveSpeed", AdventureUtil.parsed(user.playerTl("walking")), displaySpeed(speed), user.getDisplayName());
     }
 
     private void speedOtherPlayers(final Server server, final CommandSource sender, final boolean isFly, final boolean isBypass, final float speed, final String name) throws PlayerNotFoundException {
@@ -73,10 +75,10 @@ public class Commandspeed extends EssentialsCommand {
             foundUser = true;
             if (isFly) {
                 matchPlayer.setFlySpeed(getRealMoveSpeed(speed, true, isBypass));
-                sender.sendTl("moveSpeed", AdventureUtil.parsed(sender.tl("flying")), speed, matchPlayer.getDisplayName());
+                sender.sendTl("moveSpeed", AdventureUtil.parsed(sender.tl("flying")), displaySpeed(speed), matchPlayer.getDisplayName());
             } else {
                 matchPlayer.setWalkSpeed(getRealMoveSpeed(speed, false, isBypass));
-                sender.sendTl("moveSpeed", AdventureUtil.parsed(sender.tl("walking")), speed, matchPlayer.getDisplayName());
+                sender.sendTl("moveSpeed", AdventureUtil.parsed(sender.tl("walking")), displaySpeed(speed), matchPlayer.getDisplayName());
             }
         }
         if (!foundUser) {
@@ -110,6 +112,10 @@ public class Commandspeed extends EssentialsCommand {
             throw new NotEnoughArgumentsException();
         }
         return isFlyMode;
+    }
+
+    private String displaySpeed(final float speed) {
+        return BigDecimal.valueOf(speed).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private float getMoveSpeed(final String moveSpeed) throws NotEnoughArgumentsException {

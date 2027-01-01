@@ -7,7 +7,7 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 public class PlayerExtension {
-    protected Player base;
+    protected volatile Player base;
 
     public PlayerExtension(final Player base) {
         this.base = base;
@@ -34,9 +34,10 @@ public class PlayerExtension {
     }
 
     public OfflinePlayer getOffline() {
-        if (base instanceof OfflinePlayerStub) {
-            return ((OfflinePlayerStub) base).base;
+        final Player current = base;
+        if (current instanceof OfflinePlayerStub) {
+            return ((OfflinePlayerStub) current).base;
         }
-        return base;
+        return current;
     }
 }

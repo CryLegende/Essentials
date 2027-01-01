@@ -84,6 +84,7 @@ public class Settings implements net.ess3.api.ISettings {
     private List<Material> itemSpawnBl = new ArrayList<>();
     private List<EssentialsSign> enabledSigns = new ArrayList<>();
     private boolean signsEnabled = false;
+    private Map<String, String> warpAliases = new HashMap<>();
     private boolean warnOnBuildDisallow;
     private boolean debug = false;
     private boolean configDebug = false;
@@ -600,6 +601,24 @@ public class Settings implements net.ess3.api.ISettings {
         return config.getInt("protect.creeper.max-height", -1);
     }
 
+    private Map<String, String> _getWarpAliases() {
+        final Map<String, String> aliases = new HashMap<>();
+        for (final Map.Entry<String, String> entry : config.getStringMap("warp-aliases").entrySet()) {
+            aliases.put(entry.getKey().toLowerCase(Locale.ENGLISH), entry.getValue());
+        }
+        return aliases;
+    }
+
+    @Override
+    public Map<String, String> getWarpAliases() {
+        return warpAliases;
+    }
+
+    @Override
+    public boolean isLuckPermsContextsEnabled() {
+        return config.getBoolean("luckperms-contexts", true);
+    }
+
     @Override
     public boolean areSignsDisabled() {
         return !signsEnabled;
@@ -961,6 +980,7 @@ public class Settings implements net.ess3.api.ISettings {
         multiplierPerms = _getMultiplierPerms();
         defaultMultiplier = _getDefaultMultiplier();
         afkTimeoutCommands = _getAfkTimeoutCommands();
+        warpAliases = _getWarpAliases();
 
         reloadCount.incrementAndGet();
     }

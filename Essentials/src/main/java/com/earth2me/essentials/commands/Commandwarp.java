@@ -4,6 +4,7 @@ import com.earth2me.essentials.CommandSource;
 import com.earth2me.essentials.Trade;
 import com.earth2me.essentials.User;
 import com.earth2me.essentials.api.IWarps;
+import com.earth2me.essentials.utils.NameMatcher;
 import com.earth2me.essentials.utils.NumberUtil;
 import com.earth2me.essentials.utils.StringUtil;
 import net.ess3.api.IUser;
@@ -86,7 +87,32 @@ public class Commandwarp extends EssentialsCommand {
         }
     }
 
-    private void warpUser(final User owner, final User user, final String name, final String commandLabel) throws Exception {
+    /**
+     * The warp the player meant: the one they typed, another name of it set in the config, or the only one close enough.
+     */
+    private String findWarp(final User user, final String typed) throws TranslatableException {
+        final IWarps warps = ess.getWarps();
+        if (warps.isWarp(typed)) {
+            return typed;
+        }
+        final String alias = ess.getSettings().getWarpAliases().get(typed.toLowerCase(Locale.ENGLISH));
+        if (alias != null && warps.isWarp(alias)) {
+            return alias;
+        }
+        final String closest = NameMatcher.closest(typed, getAvailableWarpsFor(user));
+        if (closest != null) {
+            return closest;
+        }
+        // Players often type the name of somebody whose own warps they want to visit.
+        final User namesake = ess.getUser(typed);
+        if (namesake != null && !namesake.isNPC()) {
+            throw new TranslatableException("warpIsPlayer", namesake.getName());
+        }
+        return typed;
+    }
+
+    private void warpUser(final User owner, final User user, final String typed, final String commandLabel) throws Exception {
+        final String name = findWarp(owner, typed);
         final Trade chargeWarp = new Trade("warp-" + name.toLowerCase(Locale.ENGLISH).replace('_', '-'), ess);
         final Trade chargeCmd = new Trade(this.getName(), ess);
         final BigDecimal fullCharge = chargeWarp.getCommandCost(user).add(chargeCmd.getCommandCost(user));

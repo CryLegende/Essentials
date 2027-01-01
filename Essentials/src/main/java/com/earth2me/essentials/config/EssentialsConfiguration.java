@@ -460,6 +460,17 @@ public class EssentialsConfiguration {
         }
     }
 
+    /**
+     * Stores and saves a single value, without writing the whole object of the save hook into the configuration again.
+     * The caller must already have put the same value in that object.
+     */
+    public synchronized void saveValue(final String path, final Object value) {
+        setInternal(path, value);
+        if (!transaction.get()) {
+            submitSave();
+        }
+    }
+
     public synchronized void blockingSave() {
         try {
             delaySave();
@@ -473,7 +484,10 @@ public class EssentialsConfiguration {
         if (saveHook != null) {
             saveHook.run();
         }
+        submitSave();
+    }
 
+    private void submitSave() {
         pendingWrites.incrementAndGet();
         try {
             getExecutor().submit(new ConfigurationSaveTask(loader, () -> configurationNode.copy(), pendingWrites));

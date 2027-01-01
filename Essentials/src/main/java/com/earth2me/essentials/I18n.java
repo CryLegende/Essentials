@@ -55,7 +55,7 @@ public class I18n implements net.ess3.api.II18n {
     private final transient Map<Locale, ResourceBundle> loadedBundles = new ConcurrentHashMap<>();
     private final transient List<Locale> loadingBundles = new ArrayList<>();
     private transient ResourceBundle localeBundle;
-    private final transient Map<Locale, Map<String, MessageFormat>> messageFormatCache = new HashMap<>();
+    private final transient Map<Locale, Map<String, MessageFormat>> messageFormatCache = new ConcurrentHashMap<>();
 
     public I18n(final IEssentials ess) {
         this.ess = ess;
@@ -195,7 +195,7 @@ public class I18n implements net.ess3.api.II18n {
     private String format(final Locale locale, final String string, final Object... objects) {
         String format = translate(locale, string);
 
-        MessageFormat messageFormat = messageFormatCache.computeIfAbsent(locale, l -> new HashMap<>()).get(format);
+        MessageFormat messageFormat = messageFormatCache.computeIfAbsent(locale, l -> new ConcurrentHashMap<>()).get(format);
         if (messageFormat == null) {
             try {
                 messageFormat = new MessageFormat(format);
@@ -214,7 +214,11 @@ public class I18n implements net.ess3.api.II18n {
             return ess.getAdventureFacet().legacyToMini(ess.getAdventureFacet().escapeTags(arg.toString()));
         });
 
-        return messageFormat.format(processedArgs).replace(' ', ' '); // replace nbsp with a space
+        final String formatted;
+        synchronized (messageFormat) { // a MessageFormat serves one thread at a time
+            formatted = messageFormat.format(processedArgs);
+        }
+        return formatted.replace(' ', ' '); // replace nbsp with a space
     }
 
     public static Object[] mutateArgs(final Object[] objects, final Function<Object, String> mutator) {

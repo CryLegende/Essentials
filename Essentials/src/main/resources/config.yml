@@ -443,6 +443,16 @@ backup:
 # Set this to true to enable permissions per warp.
 per-warp-permission: false
 
+# Other names that players type for your warps, and the warp each one leads to.
+# Small typing mistakes do not need to be listed here, /warp already understands them.
+#warp-aliases:
+#  shops: market
+
+# Whether LuckPerms can use the contexts essentials:afk, essentials:muted, essentials:vanished, essentials:jailed and
+# essentials:jail. LuckPerms computes them for every player many times per second: turn them off if no permission uses them.
+# Changing this needs a restart.
+luckperms-contexts: true
+
 # Sort the output of the /list command by groups.
 # You can hide and merge the groups displayed in /list by defining the desired behavior here.
 # Detailed instructions and examples can be found on the wiki: https://wiki.ess3.net/wiki/List

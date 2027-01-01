@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.text.MessageFormat;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 
 /**
@@ -233,6 +234,24 @@ public class Economy {
     }
 
     /**
+     * Changes the balance of a user in a single step, and refuses a result that the user is not allowed to owe.
+     */
+    private static BigDecimal change(final User user, final UnaryOperator<BigDecimal> operation) throws NoLoanPermittedException, MaxMoneyException {
+        final BigDecimal minMoney = ess.getSettings().getMinMoney();
+        // Asked before the change, which must only compute. A minimum of zero already refuses every debt.
+        final boolean mayOwe = minMoney.signum() < 0 && user.isAuthorized("essentials.eco.loan");
+        final BigDecimal lowest = mayOwe || minMoney.signum() > 0 ? minMoney : BigDecimal.ZERO;
+        final BigDecimal result = user.changeMoney(balance -> {
+            final BigDecimal wanted = operation.apply(balance);
+            return wanted.compareTo(lowest) < 0 ? null : wanted;
+        }, UserBalanceUpdateEvent.Cause.API);
+        if (result == null) {
+            throw new NoLoanPermittedException();
+        }
+        return result;
+    }
+
+    /**
      * Sets the balance of a user
      *
      * @param user    User
@@ -244,13 +263,7 @@ public class Economy {
         if (user == null) {
             throw new IllegalArgumentException("Economy user cannot be null");
         }
-        if (balance.compareTo(ess.getSettings().getMinMoney()) < 0) {
-            throw new NoLoanPermittedException();
-        }
-        if (balance.signum() < 0 && !user.isAuthorized("essentials.eco.loan")) {
-            throw new NoLoanPermittedException();
-        }
-        user.setMoney(balance, UserBalanceUpdateEvent.Cause.API);
+        change(user, current -> balance);
         Trade.log("API", "Set", "API", user.getName(), new Trade(balance, ess), null, null, null, balance, ess);
     }
 
@@ -322,14 +335,11 @@ public class Economy {
         if (user == null) {
             throw new IllegalArgumentException("Economy user cannot be null");
         }
-        final BigDecimal result = getMoneyExact(user).add(amount, MATH_CONTEXT);
         // Deposits (positive amounts) always improve the balance, so minMoney and
         // loan checks don't apply — they exist to prevent the balance from dropping.
-        if (amount.signum() <= 0) {
-            setMoney(user, result);
-        } else {
-            user.setMoney(result, UserBalanceUpdateEvent.Cause.API);
-        }
+        final BigDecimal result = amount.signum() <= 0
+            ? change(user, balance -> balance.add(amount, MATH_CONTEXT))
+            : user.changeMoney(balance -> balance.add(amount, MATH_CONTEXT), UserBalanceUpdateEvent.Cause.API);
         Trade.log("API", "Add", "API", user.getName(), new Trade(amount, ess), null, null, null, result, ess);
     }
 
@@ -364,9 +374,11 @@ public class Economy {
      */
     @Deprecated
     public static void substract(final String name, final BigDecimal amount) throws UserDoesNotExistException, NoLoanPermittedException, ArithmeticException, MaxMoneyException {
-        final BigDecimal result = getMoneyExact(name).subtract(amount, MATH_CONTEXT);
-        setMoney(name, result);
-        Trade.log("API", "Subtract", "API", name, new Trade(amount, ess), null, null, null, result, ess);
+        final User user = getUserByName(name);
+        if (user == null) {
+            throw new UserDoesNotExistException(name);
+        }
+        subtract(user, amount);
     }
 
     /**
@@ -398,8 +410,7 @@ public class Economy {
         if (user == null) {
             throw new IllegalArgumentException("Economy user cannot be null");
         }
-        final BigDecimal result = getMoneyExact(user).subtract(amount, MATH_CONTEXT);
-        setMoney(user, result);
+        final BigDecimal result = change(user, balance -> balance.subtract(amount, MATH_CONTEXT));
         Trade.log("API", "Subtract", "API", user.getName(), new Trade(amount, ess), null, null, null, result, ess);
     }
 
@@ -470,8 +481,7 @@ public class Economy {
         if (user == null) {
             throw new IllegalArgumentException("Economy user cannot be null");
         }
-        final BigDecimal result = getMoneyExact(user).divide(amount, MATH_CONTEXT);
-        setMoney(user, result);
+        final BigDecimal result = change(user, balance -> balance.divide(amount, MATH_CONTEXT));
         Trade.log("API", "Divide", "API", user.getName(), new Trade(amount, ess), null, null, null, result, ess);
     }
 
@@ -542,8 +552,7 @@ public class Economy {
         if (user == null) {
             throw new IllegalArgumentException("Economy user cannot be null");
         }
-        final BigDecimal result = getMoneyExact(user).multiply(amount, MATH_CONTEXT);
-        setMoney(user, result);
+        final BigDecimal result = change(user, balance -> balance.multiply(amount, MATH_CONTEXT));
         Trade.log("API", "Multiply", "API", user.getName(), new Trade(amount, ess), null, null, null, result, ess);
     }
 

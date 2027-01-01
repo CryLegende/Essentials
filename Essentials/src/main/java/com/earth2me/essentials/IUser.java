@@ -52,6 +52,14 @@ public interface IUser {
 
     void takeMoney(final BigDecimal value, final CommandSource initiator);
 
+    /**
+     * Takes money only if the user can afford it. The check and the withdrawal are a single step, so the same money is
+     * never spent twice, which {@link #canAfford(BigDecimal)} followed by {@link #takeMoney(BigDecimal)} does not promise.
+     *
+     * @return whether the money was taken
+     */
+    boolean takeMoneyIfAffordable(BigDecimal value);
+
     boolean canAfford(BigDecimal value);
 
     Boolean canSpawnItem(final Material material);

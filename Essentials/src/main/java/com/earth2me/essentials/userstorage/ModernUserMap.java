@@ -3,16 +3,20 @@ package com.earth2me.essentials.userstorage;
 import com.earth2me.essentials.OfflinePlayerStub;
 import com.earth2me.essentials.User;
 import com.earth2me.essentials.utils.NumberUtil;
+import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import net.ess3.api.IEssentials;
 import org.bukkit.entity.Player;
 
 import java.io.File;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
@@ -24,7 +28,11 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
     private final transient IEssentials ess;
     private final transient ModernUUIDCache uuidCache;
     private final transient LoadingCache<UUID, User> userCache;
+    // The users of the connected players. Nearly every call is about one of them, and a plain map answers it without the
+    // bookkeeping of the cache above.
     private final transient ConcurrentMap<UUID, User> onlineUserCache;
+    // Every user that something still holds, cached or not: a player never has two of them, each with its own balance.
+    private final transient Cache<UUID, User> liveUsers;
 
     private final boolean debugPrintStackWithWarn;
     private final long debugMaxWarnsPerType;
@@ -52,6 +60,7 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
         this.debugLogCache = Boolean.parseBoolean(logCacheProperty);
         this.debugNonPlayerWarnCounts = new ConcurrentHashMap<>();
         this.onlineUserCache = new ConcurrentHashMap<>();
+        this.liveUsers = CacheBuilder.newBuilder().weakValues().build();
     }
 
     @Override
@@ -61,13 +70,18 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
 
     @Override
     public long getCachedCount() {
-        return userCache.size();
+        final Set<UUID> cached = new HashSet<>(userCache.asMap().keySet());
+        cached.addAll(onlineUserCache.keySet());
+        return cached.size();
     }
 
     @Override
     public boolean isCached(final UUID uuid) {
         if (uuid == null) {
             return false;
+        }
+        if (onlineUserCache.containsKey(uuid)) {
+            return true;
         }
         try {
             return userCache.getIfPresent(uuid) != null;
@@ -90,6 +104,11 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
             return null;
         }
 
+        final User onlineUser = onlineUserCache.get(uuid);
+        if (onlineUser != null) {
+            return onlineUser;
+        }
+
         try {
             return userCache.get(uuid);
         } catch (ExecutionException e) {
@@ -103,15 +122,23 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
     @Override
     public User getUser(final Player base) {
         final UUID uuid = base.getUniqueId();
-        final User cachedUser = userCache.getIfPresent(uuid);
-        if (cachedUser != null && cachedUser.getBase() == base) {
-            uuidCache.updateCache(uuid, base.getName());
-            return cachedUser;
+        final User onlineUser = onlineUserCache.get(uuid);
+        if (onlineUser != null && onlineUser.getBase() == base) {
+            return onlineUser;
         }
 
-        final User user = loadUncachedUser(base);
-        userCache.put(user.getUUID(), user);
-        debugLogCache(user);
+        User user = userCache.getIfPresent(uuid);
+        if (user != null && user.getBase() == base) {
+            uuidCache.updateCache(uuid, base.getName());
+        } else {
+            user = loadUncachedUser(base);
+            userCache.put(user.getUUID(), user);
+            debugLogCache(user);
+        }
+
+        if (user.getBase() == base && ess.getServer().getPlayer(uuid) == base) {
+            onlineUserCache.put(uuid, user);
+        }
         return user;
     }
 
@@ -126,12 +153,10 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
         }
 
         final User user = getUser(uuidCache.getCachedUUID(name));
-        if (user != null && user.getBase() instanceof OfflinePlayerStub) {
-            if (user.getLastAccountName() != null) {
-                ((OfflinePlayerStub) user.getBase()).setName(user.getLastAccountName());
-            } else {
-                ((OfflinePlayerStub) user.getBase()).setName(name);
-            }
+        final Player base = user == null ? null : user.getBase();
+        if (base instanceof OfflinePlayerStub) {
+            final String lastName = user.getLastAccountName();
+            ((OfflinePlayerStub) base).setName(lastName != null ? lastName : name);
         }
         return user;
     }
@@ -165,8 +190,9 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
         User user = getUser(base.getUniqueId());
         if (user == null) {
             debugLogUncachedNonPlayer(base);
-            user = new User(base, ess);
-        } else if (!base.equals(user.getBase())) {
+            user = liveUser(base.getUniqueId(), () -> new User(base, ess));
+        }
+        if (user.getBase() != base) {
             if (ess.getSettings().isDebug()) {
                 ess.getLogger().log(Level.INFO, "Essentials updated the underlying Player object for " + user.getUUID());
             }
@@ -179,25 +205,34 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
 
     @Override
     public User loadUncachedUser(final UUID uuid) {
-        User user = userCache.getIfPresent(uuid);
+        User user = onlineUserCache.get(uuid);
+        if (user == null) {
+            user = userCache.getIfPresent(uuid);
+        }
+        if (user == null) {
+            user = liveUsers.getIfPresent(uuid);
+        }
         if (user != null) {
             return user;
         }
 
-        Player player = ess.getServer().getPlayer(uuid);
+        final Player player = ess.getServer().getPlayer(uuid);
         if (player != null) {
             // This is a real player, cache their UUID.
-            user = new User(player, ess);
+            user = liveUser(uuid, () -> new User(player, ess));
             uuidCache.updateCache(uuid, player.getName());
             return user;
         }
 
         final File userFile = getUserFile(uuid);
         if (userFile.exists()) {
-            player = new OfflinePlayerStub(uuid, ess.getServer());
-            user = new User(player, ess);
+            user = liveUser(uuid, () -> {
+                final OfflinePlayerStub stub = new OfflinePlayerStub(uuid, ess.getServer());
+                final User offlineUser = new User(stub, ess);
+                stub.setName(offlineUser.getLastAccountName());
+                return offlineUser;
+            });
             final String accName = user.getLastAccountName();
-            ((OfflinePlayerStub) player).setName(accName);
             // Check to see if there is already a UUID mapping for the name in the name cache before updating it.
             // Since this code is ran for offline players, there's a chance we could be overriding the mapping
             // for a player who changed their name to an older player's name, let that be handled during join.
@@ -232,8 +267,21 @@ public class ModernUserMap extends CacheLoader<UUID, User> implements IUserMap {
         uuidCache.blockingSave();
     }
 
+    /**
+     * The user of this player that is still in use somewhere, or a new one.
+     */
+    private User liveUser(final UUID uuid, final Callable<User> loader) {
+        try {
+            return liveUsers.get(uuid, loader);
+        } catch (final ExecutionException | UncheckedExecutionException e) {
+            throw new RuntimeException("Unable to load the user " + uuid, e.getCause());
+        }
+    }
+
     public void invalidate(final UUID uuid) {
+        onlineUserCache.remove(uuid);
         userCache.invalidate(uuid);
+        liveUsers.invalidate(uuid);
         uuidCache.removeCache(uuid);
     }
 

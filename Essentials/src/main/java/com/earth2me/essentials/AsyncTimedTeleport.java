@@ -13,6 +13,8 @@ import net.essentialsx.api.v2.events.TeleportWarmupCancelledEvent.CancelReason;
 
 public class AsyncTimedTeleport implements Runnable {
     private static final double MOVE_CONSTANT = 0.3;
+    // Often enough to stop as soon as the player moves, and to leave on time.
+    private static final long CHECK_TICKS = 5;
     private final IUser teleportOwner;
     private final IUser timer_teleporter;
     private final IEssentials ess;
@@ -32,8 +34,10 @@ public class AsyncTimedTeleport implements Runnable {
     private final boolean timer_canMove;
     private final Trade timer_chargeFor;
     private final TeleportCause timer_cause;
-    private int timer_task;
-    private double timer_health;
+    private volatile int timer_task;
+    private volatile double timer_health;
+    private volatile boolean timer_leaving;
+    private long timer_shownSeconds = -1;
 
     AsyncTimedTeleport(final IUser user, final IEssentials ess, final AsyncTeleport teleport, final long delay, final IUser teleportUser, final ITarget target, final Trade chargeFor, final TeleportCause cause, final boolean respawn) {
         this(user, ess, teleport, delay, null, user, teleportUser, target, chargeFor, cause, respawn);
@@ -57,23 +61,25 @@ public class AsyncTimedTeleport implements Runnable {
         this.timer_respawn = respawn;
         this.timer_canMove = user.isAuthorized("essentials.teleport.timer.move");
 
-        timer_task = ess.runTaskTimerAsynchronously(this, 20, 20).getTaskId();
-
         if (future != null) {
             this.parentFuture = future;
-            return;
+        } else {
+            final CompletableFuture<Boolean> cFuture = new CompletableFuture<>();
+            cFuture.exceptionally(e -> {
+                ess.showError(teleportOwner.getSource(), e, "\\ teleport");
+                return false;
+            });
+            this.parentFuture = cFuture;
         }
 
-        final CompletableFuture<Boolean> cFuture = new CompletableFuture<>();
-        cFuture.exceptionally(e -> {
-            ess.showError(teleportOwner.getSource(), e, "\\ teleport");
-            return false;
-        });
-        this.parentFuture = cFuture;
+        timer_task = ess.runTaskTimerAsynchronously(this, 1, CHECK_TICKS).getTaskId();
     }
 
     @Override
     public void run() {
+        if (timer_leaving) {
+            return;
+        }
 
         if (teleportOwner == null || !teleportOwner.getBase().isOnline() || teleportOwner.getBase().getLocation() == null) {
             cancelTimer(false);
@@ -98,42 +104,52 @@ public class AsyncTimedTeleport implements Runnable {
             cancelTimer(true);
             return;
         }
+        timer_health = teleportUser.getBase().getHealth(); // in case user healed, then later gets injured
+
+        final long remaining = timer_started + timer_delay - System.currentTimeMillis();
+        if (remaining > 0) {
+            final long seconds = (remaining + 999) / 1000;
+            if (seconds != timer_shownSeconds) {
+                timer_shownSeconds = seconds;
+                ((User) teleportUser).sendActionBarTl("teleportCountdown", seconds);
+            }
+            return;
+        }
+        timer_leaving = true;
 
         class DelayedTeleportTask implements Runnable {
             @Override
             public void run() {
-
-                timer_health = teleportUser.getBase().getHealth(); // in case user healed, then later gets injured
-                final long now = System.currentTimeMillis();
-                if (now > timer_started + timer_delay) {
-                    try {
-                        teleport.cooldown(false);
-                    } catch (final Throwable ex) {
-                        teleportOwner.sendTl("cooldownWithMessage", ex.getMessage());
-                        if (teleportOwner != teleportUser) {
-                            teleportUser.sendTl("cooldownWithMessage", ex.getMessage());
-                        }
+                if (timer_task == -1) {
+                    return; // cancelled in the meantime
+                }
+                try {
+                    teleport.cooldown(false);
+                } catch (final Throwable ex) {
+                    teleportOwner.sendTl("cooldownWithMessage", ex.getMessage());
+                    if (teleportOwner != teleportUser) {
+                        teleportUser.sendTl("cooldownWithMessage", ex.getMessage());
                     }
-                    // whoever started the teleport pays, as on the instant path
-                    final IUser payer = timer_teleporter != null ? timer_teleporter : teleportOwner;
-                    try {
-                        cancelTimer(false, false);
-                        teleportUser.sendTl("teleportationCommencing");
+                }
+                // whoever started the teleport pays, as on the instant path
+                final IUser payer = timer_teleporter != null ? timer_teleporter : teleportOwner;
+                try {
+                    cancelTimer(false, false);
+                    teleportUser.sendTl("teleportationCommencing");
 
-                        if (timer_chargeFor != null) {
-                            timer_chargeFor.isAffordableFor(payer);
-                        }
-
-                        if (timer_respawn) {
-                            teleport.respawnNow(teleportUser, timer_cause, parentFuture);
-                        } else {
-                            teleport.nowAsync(timer_teleporter, teleportUser, timer_teleportTarget, timer_cause, parentFuture);
-                        }
-                        teleport.chargeOnSuccess(timer_chargeFor, payer, parentFuture);
-
-                    } catch (final Exception ex) {
-                        ess.showError(payer.getSource(), ex, "\\ teleport");
+                    if (timer_chargeFor != null) {
+                        timer_chargeFor.isAffordableFor(payer);
                     }
+
+                    if (timer_respawn) {
+                        teleport.respawnNow(teleportUser, timer_cause, parentFuture);
+                    } else {
+                        teleport.nowAsync(timer_teleporter, teleportUser, timer_teleportTarget, timer_cause, parentFuture);
+                    }
+                    teleport.chargeOnSuccess(timer_chargeFor, payer, parentFuture);
+
+                } catch (final Exception ex) {
+                    ess.showError(payer.getSource(), ex, "\\ teleport");
                 }
             }
         }
@@ -162,6 +178,9 @@ public class AsyncTimedTeleport implements Runnable {
 
             if (notifyUser) {
                 teleportOwner.sendTl("pendingTeleportCancelled");
+                if (teleportUser != null) {
+                    ((User) teleportUser).sendActionBarTl("teleportCountdownCancelled");
+                }
                 if (timer_teleportee != null && !timer_teleportee.equals(teleportOwner.getBase().getUniqueId())) {
                     ess.getUser(timer_teleportee).sendTl("pendingTeleportCancelled");
                 }

@@ -32,7 +32,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSignBlockBreak(final BlockBreakEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -117,7 +117,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSignSignChange(final SignChangeEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -136,7 +136,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSignBlockPlace(final BlockPlaceEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -160,7 +160,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSignBlockBurn(final BlockBurnEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -180,7 +180,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSignBlockIgnite(final BlockIgniteEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -200,7 +200,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onSignBlockPistonExtend(final BlockPistonExtendEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -221,7 +221,7 @@ public class SignBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onSignBlockPistonRetract(final BlockPistonRetractEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }

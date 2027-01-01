@@ -23,6 +23,13 @@ public interface ISettings extends IConf {
 
     boolean areSignsDisabled();
 
+    boolean isLuckPermsContextsEnabled();
+
+    /**
+     * Other names of the warps, in lower case, and the warp each one leads to.
+     */
+    Map<String, String> getWarpAliases();
+
     IText getAnnounceNewPlayerFormat();
 
     boolean getAnnounceNewPlayers();

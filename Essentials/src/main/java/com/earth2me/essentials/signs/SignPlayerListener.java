@@ -26,7 +26,7 @@ public class SignPlayerListener implements Listener {
     //the event will be marked as cancelled, thus preventing 30% of sign purchases.
     @EventHandler(priority = EventPriority.LOW)
     public void onSignPlayerInteract(final PlayerInteractEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }

@@ -19,7 +19,7 @@ public class SignEntityListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onSignEntityExplode(final EntityExplodeEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
@@ -40,7 +40,7 @@ public class SignEntityListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSignEntityChangeBlock(final EntityChangeBlockEvent event) {
-        if (ess.getSettings().areSignsDisabled()) {
+        if (ess.getSettings().enabledSigns().isEmpty()) {
             event.getHandlers().unregister(this);
             return;
         }
